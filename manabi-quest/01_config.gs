@@ -388,6 +388,10 @@ function getConfigWarnings_(config) {
       warnings.push(`「${key}」は ${min} 以上にしてください（いまの値: ${v}）。`);
     }
   });
+  // 前の版で ON にしていた先生に、だまって止まったと思わせないための知らせ
+  if (isConfigOn_(config, '道徳AIフィードバック') && !isAiWordsToStudentEnabled_(config)) {
+    warnings.push('「道徳AIフィードバック」はONですが、「AIのことばを児童に返す」がONではないので、いまは動いていません（AIのことばは、先生の確かめなしでは児童に出しません）。');
+  }
   return warnings;
 }
 

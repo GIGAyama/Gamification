@@ -108,12 +108,52 @@ function getAiStatus_(config) {
   };
 }
 
+/** 「初期設定」の ON / OFF を読みます。行が無い（前の版から使っている）ときは OFF です */
+function isConfigOn_(config, key) {
+  return String((config && config[key]) || '').trim().toUpperCase() === 'ON';
+}
+
+/**
+ * AI のことばや点を、先生の確かめなしで児童へ返すか。標準は OFF。
+ *
+ * ⚠️ 標準を ON に戻さないこと。Gemini API の規約は、18 歳未満が使うサービスでの利用を認めていません。
+ *   文部科学省の生成AIガイドラインの改定素案（2026-12-23）も、小学生が直接使うことには慎重です。
+ *   OFF のあいだ、AI の結果は「所見材料」シートと先生の画面にだけ残ります。
+ */
+function isAiWordsToStudentEnabled_(config) {
+  return isConfigOn_(config, 'AIのことばを児童に返す');
+}
+
+/** 道徳ノートを保存したときに、AI のひとことを児童へ返すか */
+function isMoralFeedbackEnabled_(config) {
+  return isConfigOn_(config, '道徳AIフィードバック') && isAiWordsToStudentEnabled_(config) && isAiEnabled_();
+}
+
+/** 学びに向かう力の評価案に、AI がつけた深さの点を入れるか。標準は OFF */
+function isAiScoreInAttitudeEnabled_(config) {
+  return isConfigOn_(config, '人間性評価_AIの点を入れる');
+}
+
+/**
+ * 児童の画面へ渡す記録から、AI のことばを外します（前の版でたまったものも含めて）。
+ * シートには残るので、先生はこれまでどおり読めます。
+ */
+function hideAiWordsFromStudent_(records, config) {
+  if (!records || isAiWordsToStudentEnabled_(config)) return records;
+  const without = (rows, key) => (rows || []).map(r => Object.assign({}, r, { [key]: '' }));
+  return Object.assign({}, records, {
+    lesson: without(records.lesson, 'aiCoach'),
+    test: without(records.test, 'aiCoach'),
+    moral: without(records.moral, 'feedback')
+  });
+}
+
 /**
  * ふり返り質ボーナスが、いま本当に付くか。
  * 児童の入力画面の「くわしく書くと ボーナス」の案内は、これが true のときだけ出します。
  */
 function isReflectionBonusAvailable_(config) {
-  if (String(config['ふり返り質ボーナス']).toUpperCase() !== 'ON') return false;
+  if (!isConfigOn_(config, 'ふり返り質ボーナス') || !isAiWordsToStudentEnabled_(config)) return false;
   if (!isAutoExtractEnabled_(config)) return false;
   return getAiStatus_(config).ok !== false;
 }
@@ -318,7 +358,7 @@ function runReflectionAiAfterSave_(ss, config, type, rowNum, email) {
   let prep = null;
   let ai = null;
   try {
-    prep = prepareReflectionAi_(ss, type, rowNum, null);
+    prep = prepareReflectionAi_(ss, type, rowNum, null, config);
     if (!prep) return none;
     if (prep.prompt) ai = callGeminiJson_(prep.prompt);
   } catch (e) {
@@ -349,7 +389,7 @@ function runReflectionAiAfterSave_(ss, config, type, rowNum, email) {
  */
 function processReflectionRow_(ss, type, rowNum, context) {
   const done = { stocked: false, depth: 0, studentComment: '' };
-  const prep = prepareReflectionAi_(ss, type, rowNum, context);
+  const prep = prepareReflectionAi_(ss, type, rowNum, context, getConfig_());
   if (!prep) return done;
   const ai = prep.prompt ? callGeminiJson_(prep.prompt) : null;
   // 書くところだけロックを取ります（保存直後の処理と同じ行を二重に書かないため）
@@ -361,7 +401,7 @@ function processReflectionRow_(ss, type, rowNum, context) {
  * 読む: ふり返り1行と、照合する指導事項を読み、AI へ送る文を組み立てます。
  * すでに処理ずみ（「済」）なら null。AI に送るまでもない短い記述なら prompt は null です。
  */
-function prepareReflectionAi_(ss, type, rowNum, context) {
+function prepareReflectionAi_(ss, type, rowNum, context, config) {
   const sheetName = type === 'test' ? SHEETS.TEST : SHEETS.LESSON;
   const flagCol = SHOKEN_FLAG_COLS[type];
   const sheet = ss.getSheetByName(sheetName);
@@ -373,11 +413,13 @@ function prepareReflectionAi_(ss, type, rowNum, context) {
   const studentNumber = ctx.userMap[source.email];
   let tp = null;
   let prompt = null;
+  // 児童へ返さないときは、児童向けのことばを AI に作らせません（使わないものは作らない・ためない）
+  const forStudent = isAiWordsToStudentEnabled_(config);
   if (studentNumber && source.reflection.length > 5) {
     tp = findTeachingPoint_(ctx.teachingPoints, source.subject, source.date, source.unit);
-    prompt = buildExtractionPrompt_(source, tp);
+    prompt = buildExtractionPrompt_(source, tp, forStudent);
   }
-  return { type, rowNum, sheetName, source, studentNumber, tp, prompt };
+  return { type, rowNum, sheetName, source, studentNumber, tp, prompt, forStudent };
 }
 
 /**
@@ -404,7 +446,7 @@ function applyReflectionAi_(ss, prep, ai) {
   }
 
   // 児童へ返すAIコーチの一言。同じ1回の応答に相乗りしているのでAPI呼び出しは増えません
-  const studentComment = buildCoachComment_(ai);
+  const studentComment = prep.forStudent ? buildCoachComment_(ai) : '';
   sheet.getRange(prep.rowNum, flagCol).setValue('済');
   if (studentComment) sheet.getRange(prep.rowNum, coachCol).setValue(sheetText_(studentComment));
   clearSheetRowsCache_(prep.sheetName);
@@ -428,7 +470,7 @@ function buildCoachComment_(ai) {
 
 /** ふり返りの深さ(0〜3)からボーナス経験値を計算します（設定でON/OFF・係数調整） */
 function calcReflectionBonus_(config, depth) {
-  if (String(config['ふり返り質ボーナス']).toUpperCase() !== 'ON') return 0;
+  if (!isConfigOn_(config, 'ふり返り質ボーナス') || !isAiWordsToStudentEnabled_(config)) return 0;
   const d = Math.min(3, Math.max(0, Number(depth) || 0));
   if (d <= 0) return 0;
   const coefficient = getConfigNumber_(config, 'ふり返り質ボーナス係数', 15);
@@ -458,19 +500,22 @@ function buildReflectionSource_(type, row) {
 }
 
 /** 所見材料抽出用のプロンプトを組み立てます（指導事項と照合する構造化抽出） */
-function buildExtractionPrompt_(source, tp) {
+function buildExtractionPrompt_(source, tp, forStudent) {
   const lines = [];
   lines.push('あなたは経験豊富な小学校の教師です。児童が書いた学習のふり返りを分析し、通知表の所見に使える材料かどうかを判定してください。');
   lines.push('回答は次のJSON形式のみで出力してください（前置き・説明・コードブロックは不要）:');
-  lines.push('{"adopt": trueまたはfalse, "episode": "所見に使えるエピソード(1〜2文)", "viewpoint": "' + SHOKEN_VIEWPOINTS.join(' / ') + ' のいずれか1つ", "quality": 1〜3の整数, "depth": 0〜3の整数, "studentComment": "児童本人へのみとめの言葉(40字以内)", "nextGoalHint": "次にやってみるとよいことの提案(25字以内)"}');
+  lines.push('{"adopt": trueまたはfalse, "episode": "所見に使えるエピソード(1〜2文)", "viewpoint": "' + SHOKEN_VIEWPOINTS.join(' / ') + ' のいずれか1つ", "quality": 1〜3の整数, "depth": 0〜3の整数'
+    + (forStudent ? ', "studentComment": "児童本人へのみとめの言葉(40字以内)", "nextGoalHint": "次にやってみるとよいことの提案(25字以内)"' : '') + '}');
   lines.push('');
-  lines.push('# 児童へ返す言葉のルール（studentComment / nextGoalHint）');
-  lines.push('- この2つは先生ではなく「ふり返りを書いた小学生本人」が読みます。やさしい言葉で、小学生が読める語彙で書いてください。');
-  lines.push('- studentComment は、その子が実際に書いた内容の中の良いところを1つ具体的に取り上げてみとめる言葉にしてください。「すごいね」だけの中身のないほめ方や、成績・他人との比較はしないでください。');
-  lines.push('- nextGoalHint は、次の学習でその子がすぐ試せる小さな一歩を提案してください。責める言い方・できていないことの指摘にはしないでください。');
-  lines.push('- adopt が false のときも、この2つは必ず書いてください（記述が短くても、書いたこと自体をみとめる言葉にしてください）。');
-  lines.push('- 児童名は書かないでください。敬体（です・ます）で書いてください。');
-  lines.push('');
+  if (forStudent) {
+    lines.push('# 児童へ返す言葉のルール（studentComment / nextGoalHint）');
+    lines.push('- この2つは先生ではなく「ふり返りを書いた小学生本人」が読みます。やさしい言葉で、小学生が読める語彙で書いてください。');
+    lines.push('- studentComment は、その子が実際に書いた内容の中の良いところを1つ具体的に取り上げてみとめる言葉にしてください。「すごいね」だけの中身のないほめ方や、成績・他人との比較はしないでください。');
+    lines.push('- nextGoalHint は、次の学習でその子がすぐ試せる小さな一歩を提案してください。責める言い方・できていないことの指摘にはしないでください。');
+    lines.push('- adopt が false のときも、この2つは必ず書いてください（記述が短くても、書いたこと自体をみとめる言葉にしてください）。');
+    lines.push('- 児童名は書かないでください。敬体（です・ます）で書いてください。');
+    lines.push('');
+  }
   lines.push('# 判定・要約のルール');
   lines.push('- depth は、記述から読み取れる学びの深さです（3=深い考察・具体的な自己分析・次への明確な意欲 / 2=気づきや課題を自分の言葉で表現 / 1=学習に触れているが表面的 / 0=内容が乏しい・学習と無関係）。adopt が false の場合も必ず採点してください。');
   lines.push('- 記述が学習内容と無関係、または学びの様子が具体的に読み取れない場合（例:「楽しかった」だけ等）は adopt を false にし、episode は空文字にしてください。');
@@ -526,8 +571,9 @@ function stockShokenMaterial_(ss, source, studentNumber, tp, ai) {
 
 /**
  * 授業ふり返り1件の「学びに向かう力スコア」を蓄積します。
- * 定量スコア（主体性の自己評価＋挙手回数）と、AIが所見抽出時に採点した
- * 記述の深さ（depth）を合計して記録します。
+ * 定量スコア（主体性の自己評価＋挙手回数）を記録します。
+ * 「人間性評価_AIの点を入れる」が ON のときだけ、AIが所見抽出時に採点した
+ * 記述の深さ（depth）も足します。
  */
 function recordAttitudeScore_(ss, source, aiDepth) {
   const sheet = ss.getSheetByName(SHEETS.ATTITUDE_SCORES);
@@ -548,6 +594,11 @@ function recordAttitudeScore_(ss, source, aiDepth) {
   else if (selfEval === '△') mechanical += points.fair;
   mechanical += Math.min(parseInt(source.extra.handRaises, 10) || 0, points.handsMax);
 
+  // 標準では AI の点を評価に使わないので、欄も空のままにします
+  if (!isAiScoreInAttitudeEnabled_(config)) {
+    appendRow_(sheet, [source.date, source.email, source.subject, mechanical, '', mechanical]);
+    return;
+  }
   const depth = Math.min(points.aiMax, Math.max(0, Number(aiDepth) || 0));
   appendRow_(sheet, [source.date, source.email, source.subject, mechanical, depth, mechanical + depth]);
 }
@@ -1002,6 +1053,23 @@ ${sanitizeForAi_(text)}
 }
 
 /**
+ * 評価案の A・B の基準。
+ * 「初期設定」の基準は AI の点もふくめた満点（標準は 9 点）で決めてあります。AI の点を使わないと
+ * 満点が下がり（標準は 6 点）、そのままでは A に届く子がいなくなるので、満点の割合で下げて比べます。
+ */
+function attitudeThresholds_(config) {
+  const a = getConfigNumber_(config, '人間性評価_A基準', 7);
+  const b = getConfigNumber_(config, '人間性評価_B基準', 4);
+  if (isAiScoreInAttitudeEnabled_(config)) return { useAiScore: true, thresholdA: a, thresholdB: b };
+  const withoutAi = getConfigNumber_(config, '人間性評価_自己評価点_◎', 3)
+    + getConfigNumber_(config, '人間性評価_挙手最大加点', 3);
+  const withAi = withoutAi + getConfigNumber_(config, '人間性評価_AI評価最大点', 3);
+  const rate = withAi > 0 ? withoutAi / withAi : 1;
+  const scale = n => Math.round(n * rate * 10) / 10;
+  return { useAiScore: false, thresholdA: scale(a), thresholdB: scale(b) };
+}
+
+/**
  * 「学びに向かう力スコア」を学期で集計し、児童×教科の平均とA/B/C評価案を返します。
  * @param {number} term - 1 | 2 | 3
  */
@@ -1012,8 +1080,7 @@ function getAttitudeSummary(term) {
     const config = getConfig_();
     const t = Number(term);
     const { start, end } = getTermDates_(t);
-    const thresholdA = getConfigNumber_(config, '人間性評価_A基準', 7);
-    const thresholdB = getConfigNumber_(config, '人間性評価_B基準', 4);
+    const { useAiScore, thresholdA, thresholdB } = attitudeThresholds_(config);
 
     const byEmail = {};
     const subjects = new Set();
@@ -1024,7 +1091,8 @@ function getAttitudeSummary(term) {
         if (!d || d < start || d > end) return;
         const email = String(row[1]).toLowerCase().trim();
         const subject = String(row[2]).trim();
-        const total = Number(row[5]);
+        // AI の点を使わないときは、前の版でたまった行も AI の点をのぞいて数えます
+        const total = Number(useAiScore ? row[5] : row[3]);
         if (!email || !subject || isNaN(total)) return;
         subjects.add(subject);
         byEmail[email] = byEmail[email] || {};
@@ -1051,7 +1119,7 @@ function getAttitudeSummary(term) {
       return { number: s.number, name: s.name, scores };
     });
 
-    return { success: true, term: t, subjects: subjectList, rows, thresholdA, thresholdB };
+    return { success: true, term: t, subjects: subjectList, rows, thresholdA, thresholdB, useAiScore };
   } catch (e) {
     console.error(`getAttitudeSummary Error: ${e.message}`);
     return { success: false, message: e.message };

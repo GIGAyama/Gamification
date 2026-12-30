@@ -320,12 +320,45 @@ console.log('■ AI: 提供終了したモデル・失敗の見える化・ロ�
   const lesson = text => env.call('saveRecord', [{ type: 'lesson', formData: { subject: '算数', q1: '◎ できた', q2: '通分', selfEval: '◎', handRaises: '1', reflection: text } }], S1);
   H.geminiReply = () => JSON.stringify({ adopt: false, episode: '', depth: 2, studentComment: 'よく書けたね', nextGoalHint: '' });
 
+  const setConfig = (key, value) => env.run(`(function(){
+    const sheet = __harness.ss.getSheetByName(SHEETS.CONFIG);
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+    const i = rows.findIndex(r => r[0] === ${JSON.stringify(key)});
+    if (i < 0) sheet.appendRow([${JSON.stringify(key)}, ${JSON.stringify(value)}]);
+    else sheet.getRange(i + 2, 2).setValue(${JSON.stringify(value)});
+    CacheService.getScriptCache().remove('config_v1');
+  })()`);
+
+  // 標準（AIのことばを児童に返す = OFF）。前の版の設定（質ボーナス・道徳フィードバックが ON）が残っていても出さない
+  setConfig('ふり返り質ボーナス', 'ON');
+  setConfig('道徳AIフィードバック', 'ON');
+  H.fetches.length = 0;
+  const r0 = lesson('分母をそろえると、大きさをくらべられることが分かりました。');
+  ok('標準では、AIコーチもボーナスも児童に返さない', r0.success && r0.reflectionBonus === 0 && r0.aiCoach === '', r0);
+  ok('標準では、児童向けのことばを AI に作らせない', H.fetches.length === 1 && !/studentComment/.test(String(H.fetches[0].payload || JSON.stringify(H.fetches[0]))), H.fetches);
+  const lessonRow0 = env.sheetRows('授業のふり返り').slice(-1)[0];
+  ok('標準でも、所見材料の取り出しは済みになる（先生の側は動く）', lessonRow0[8] === '済' && !lessonRow0[9], lessonRow0);
+  const attitude0 = env.sheetRows('学びに向かう力スコア').slice(-1)[0];
+  ok('標準では、AI の点を学びに向かう力スコアに入れない', attitude0[3] === 4 && attitude0[4] === '' && attitude0[5] === 4, attitude0);
+  const kid0 = env.call('getInitialAppData', [], S1);
+  ok('標準では、ボーナスの案内を出さない', kid0.data.reflectionBonusAvailable === false, kid0.data.reflectionBonusAvailable);
+  const warn0 = env.call('getTeacherData', [], TEACHER).configWarnings || [];
+  ok('道徳AIフィードバックが止まっていることを、先生に知らせる', warn0.some(w => /道徳AIフィードバック/.test(w)), warn0);
+  const thOff = env.eval('attitudeThresholds_(getConfig_())');
+  ok('AI の点を使わないときは、A・B の基準も満点の割合で下がる', thOff.useAiScore === false && thOff.thresholdA === 4.7 && thOff.thresholdB === 2.7, thOff);
+  setConfig('人間性評価_AIの点を入れる', 'ON');
+  const thOn = env.eval('attitudeThresholds_(getConfig_())');
+  ok('AI の点を使うときは、設定した基準のまま', thOn.useAiScore === true && thOn.thresholdA === 7 && thOn.thresholdB === 4, thOn);
+  setConfig('人間性評価_AIの点を入れる', 'OFF');
+
+  // ここから先は、先生が「児童に返す」を ON にした学級
+  setConfig('AIのことばを児童に返す', 'ON');
   setModel('gemini-2.0-flash');
   H.fetches.length = 0;
   const r1 = lesson('分母をそろえると、たし算ができることが分かりました。');
   ok('提供終了したモデル名は、問い合わせる前に既定へ読みかえる', H.fetches.length === 1 && H.fetches[0].url.includes(defaultModel), H.fetches.map(f => f.url));
   ok('AI はロックの外で呼ぶ', H.fetches.length > 0 && H.fetches.every(f => f.lockHeld === false), H.fetches.map(f => f.lockHeld));
-  ok('ふり返り質ボーナスと AI コーチが返る', r1.success && r1.reflectionBonus > 0 && r1.aiCoach === 'よく書けたね', r1);
+  ok('ON にした学級では、ふり返り質ボーナスと AI コーチが返る', r1.success && r1.reflectionBonus > 0 && r1.aiCoach === 'よく書けたね', r1);
 
   setModel('gemini-9.9-unknown');
   H.fetches.length = 0;
@@ -342,6 +375,12 @@ console.log('■ AI: 提供終了したモデル・失敗の見える化・ロ�
   const st2 = env.call('getTeacherData', [], TEACHER).aiStatus;
   ok('AI が失敗しても、保存は成功する', r3.success === true && r3.reflectionBonus === 0, r3);
   ok('失敗は先生の画面に「うまく動いていません」として出る（理由つき）', st2.ok === false && /404/.test(st2.lastError), st2);
+  const mine = env.call('getInitialAppData', [], S1);
+  ok('ON のあいだは、これまでの AI コーチが読める', mine.data.records.lesson.some(r => r.aiCoach === 'よく書けたね'), mine.data.records.lesson);
+  setConfig('AIのことばを児童に返す', 'OFF');
+  const mineOff = env.call('getInitialAppData', [], S1);
+  ok('OFF に戻すと、たまった AI コーチも児童の画面に出ない', mineOff.data.records.lesson.length > 0 && mineOff.data.records.lesson.every(r => r.aiCoach === ''), mineOff.data.records.lesson);
+  setConfig('AIのことばを児童に返す', 'ON');
   const kid = env.call('getInitialAppData', [], S2);
   ok('AI が動いていないときは、児童にボーナスの案内を出さない', kid.data.reflectionBonusAvailable === false, kid.data.reflectionBonusAvailable);
 }

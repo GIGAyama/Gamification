@@ -1356,7 +1356,7 @@ function renderAttitudeSummary(d) {
         </tr>`).join('')}
       </tbody>
     </table>
-    <div class="small text-muted mt-1">A: 平均${d.thresholdA}点以上 ／ B: 平均${d.thresholdB}点以上 ／ C: それ未満（あくまで評価の参考案です）</div>`;
+    <div class="small text-muted mt-1">A: 平均${d.thresholdA}点以上 ／ B: 平均${d.thresholdB}点以上 ／ C: それ未満（${d.useAiScore ? 'AIの点もふくみます。' : 'AIの点は入れていません。'}あくまで評価の参考案です）</div>`;
 }
 
 function bindGradesEvents() {

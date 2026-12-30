@@ -138,7 +138,7 @@ function getStudentAppData() {
     newlyAwardedBadges: newlyAwarded,
     plazaData: getPlazaData_(ss, config),
     recentActivity: getRecentLogs_(ss, email),
-    records: getMyRecords_(email),
+    records: hideAiWordsFromStudent_(getMyRecords_(email), config),
     moralMaterials: getMoralMaterials_(ss),
     testUnits: getTestUnits_(ss),
     studyApp: getStudyAppPanelData_(ss, email, config),
@@ -152,7 +152,7 @@ function getStudentAppData() {
     reflectionBonusAvailable: isReflectionBonusAvailable_(config),
     // ふり返り・道徳ノートを AI が読むか（入力画面に「ともだちの なまえは かかないでね」を出すため）
     aiReadsReflections: isAutoExtractEnabled_(config)
-      || (String(config['道徳AIフィードバック']).toUpperCase() === 'ON' && isAiEnabled_()),
+      || isMoralFeedbackEnabled_(config),
     bonusApplied,
     bonusPoints
   };
