@@ -191,7 +191,7 @@ function finishRecordSave_(ctx) {
     levelInfo: expResult ? expResult.levelInfo : null,
     newExp: expResult ? expResult.exp : null,
     newTotalExp: expResult ? expResult.totalExp : null,
-    records: getMyRecords_(ctx.email),
+    records: hideAiWordsFromStudent_(getMyRecords_(ctx.email), config),
     missions: getMissionStatus_(ss, ctx.email),
     // 先生からの課題も、書いたその場で進みぐあいが変わります
     assignments: getAssignmentStatus_(ss, ctx.email)
@@ -337,7 +337,7 @@ function saveMoralRecord_(ss, email, data, config) {
   if (!materialNumber || !myThought) throw new Error('「教材」と「自分の考え」を入力してください。');
   const sheet = ss.getSheetByName(SHEETS.MORAL);
   appendRow_(sheet, [new Date(), email, materialNumber, myThought, reflection, '']);
-  const feedbackOn = String(config['道徳AIフィードバック']).toUpperCase() === 'ON' && isAiEnabled_();
+  const feedbackOn = isMoralFeedbackEnabled_(config);
   return {
     gainedExp: getConfigNumber_(config, '道徳ノート経験値', 30),
     moralRow: feedbackOn ? sheet.getLastRow() : null
