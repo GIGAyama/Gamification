@@ -63,8 +63,10 @@
 
 1. 新しい Google スプレッドシートを作成する
 2. 「拡張機能 → Apps Script」を開き、このフォルダの各ファイルを作成する
-   - `.gs` ファイル → そのままの名前でスクリプトファイルとして追加（**01→10 の順に作成**）
-   - `index.html` / `css.html` / `icons.html` / `js_core.html` / `js_student.html` / `js_teacher.html` → HTML ファイルとして追加
+   - `.gs` ファイル 14 個（`01_config.gs` 〜 `13_assignment.gs` と `Gemini.gs`） → そのままの名前でスクリプトファイルとして追加（**番号の順に作成し、`Gemini.gs` は最後**）
+   - `.html` ファイル 11 個 → そのままの名前で HTML ファイルとして追加
+     （`index.html` / `vendor_css.html` / `vendor_icons.html` / `fonts.html` / `css.html` / `icons.html` / `vendor_js.html` / `vendor_furigana.html` / `js_core.html` / `js_student.html` / `js_teacher.html`）。
+     `index.html` がほかの 10 個を読み込むので、**1つでも欠けると画面が開きません**
    - `appsscript.json` → プロジェクト設定で「マニフェストを表示」を ON にして内容を置き換え
 3. スプレッドシートに戻って再読み込みし、メニュー **「🎒 まなびクエスト管理」→「① 初期セットアップ」** を実行
    → 全シートがヘッダー・初期設定・サンプルミッション/バッジつきで生成されます
